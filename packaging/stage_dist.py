@@ -5,6 +5,7 @@ build.bat 会在两个时机调用本脚本：
 
     python packaging/stage_dist.py --backup   # 打包前：备份上一次 dist 里的用户数据
     python packaging/stage_dist.py            # 打包后：铺 config.yaml / profiles / 空目录
+    python packaging/stage_dist.py --ci       # CI 用：只校验 exe + _internal，不铺用户数据
 
 为什么必须放在 exe 同级：
 程序用 src/paths.py 的 app_root() 定位可写目录，打包态取的是 sys.executable 的目录
@@ -161,12 +162,65 @@ def stage() -> int:
     return 0
 
 
+# --------------------------------------------------------------------- CI 校验
+def verify_ci() -> int:
+    """CI 打包收尾：只校验 PyInstaller 产物完整且干净，不铺任何用户数据。
+
+    干净仓库里没有 profiles/、assets/、logs/、captures/，也不需要开发机的模板素材。
+    发布包只保留 exe + _internal/；config.yaml / profiles / logs 等由程序首次启动时自建。
+    """
+    exe = DIST / f"{APP_NAME}.exe"
+    internal = DIST / "_internal"
+    problems: list[str] = []
+
+    if not exe.is_file():
+        problems.append(f"缺少可执行文件：{exe}")
+    if not internal.is_dir():
+        problems.append("缺少 _internal/（运行时依赖目录）")
+    else:
+        for name in ("config.default.yaml", "app.ico"):
+            if not (internal / name).is_file():
+                problems.append(f"_internal/ 缺少随包资源 {name}")
+
+    allowed = {f"{APP_NAME}.exe", "_internal"}
+    present = {item.name for item in DIST.iterdir()} if DIST.is_dir() else set()
+    extra = sorted(present - allowed)
+    if extra:
+        problems.append(f"产物目录混入非程序文件：{'、'.join(extra)}")
+
+    if DIST.is_dir():
+        dirty = [
+            str(item.relative_to(DIST))
+            for item in DIST.rglob("*")
+            if item.is_file()
+            and (
+                item.suffix.lower() in {".log", ".tmp", ".bak"}
+                or item.name in {"config.yaml", ".selftest_write.tmp"}
+            )
+        ]
+        if dirty:
+            problems.append("产物目录存在运行痕迹/临时文件：" + "、".join(dirty[:10]))
+        log(f"[校验] 顶层内容：{'、'.join(sorted(present)) or '（空）'}")
+        log(f"[校验] 总计：{human(dir_size(DIST))}   可执行文件：{exe}")
+
+    if problems:
+        log("")
+        for text in problems:
+            log(f"[失败] {text}")
+        return 1
+    log("[校验] 产物干净：仅 exe + _internal/，未铺设 config.yaml / profiles / logs / captures / assets")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="把初始数据文件铺到 dist 目录")
     parser.add_argument("--backup", action="store_true", help="只做「打包前备份用户数据」")
+    parser.add_argument("--ci", action="store_true", help="CI 用：只校验产物完整且干净（不铺用户数据）")
     args = parser.parse_args()
     if args.backup:
         return backup_previous()
+    if args.ci:
+        return verify_ci()
     return stage()
 
 

@@ -1,0 +1,156 @@
+name: Build Windows Package
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+# 最小权限：只有创建/更新 Release 需要写权限
+permissions:
+  contents: write
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+jobs:
+  build:
+    name: Build (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-build.txt
+          python -c "import sys, tkinter, cv2, numpy, mss, yaml, PyInstaller; print(sys.version); print('PyInstaller', PyInstaller.__version__)"
+
+      # 与 build.bat 的 [3/5]~[5/5] 一致：
+      # 备份（干净环境会跳过）→ PyInstaller 打包 → 产物校验
+      # 唯一区别：最后一步用 --ci，只校验 exe + _internal/，不铺 config.yaml / profiles / logs / 空目录
+      - name: Build package (same flow as build.bat)
+        run: |
+          python packaging/stage_dist.py --backup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          python -m PyInstaller tower.spec --noconfirm --clean --log-level=WARN
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          python packaging/stage_dist.py --ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Selftest frozen exe
+        run: |
+          $exe = "dist\百鬼爬塔助手\百鬼爬塔助手.exe"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--selftest", "--quiet" -Wait -PassThru
+          $log = Get-ChildItem "dist\百鬼爬塔助手\logs" -Filter "selftest_*.log" -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime | Select-Object -Last 1
+          if ($log) { Get-Content $log.FullName -Encoding UTF8 }
+          # 自检会在程序目录写 logs/ 和临时探针，删掉后再用 --ci 复核一遍
+          Remove-Item -Recurse -Force "dist\百鬼爬塔助手\logs" -ErrorAction SilentlyContinue
+          Remove-Item -Force "dist\百鬼爬塔助手\.selftest_write.tmp" -ErrorAction SilentlyContinue
+          if ($proc.ExitCode -ne 0) { throw "打包自检失败，退出码 $($proc.ExitCode)" }
+
+          python packaging/stage_dist.py --ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Resolve version
+        id: meta
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $version = $env:GITHUB_REF_NAME
+          } else {
+            $version = "dev-$env:GITHUB_RUN_NUMBER"
+          }
+          $zip = "baigui-tower-helper-$version-win64.zip"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "zip_name=$zip" >> $env:GITHUB_OUTPUT
+          Write-Output "version=$version"
+          Write-Output "zip=$zip"
+
+      - name: Package zip and SHA-256
+        env:
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          @'
+          import hashlib, os, zipfile
+          from pathlib import Path
+
+          dist = Path("dist")
+          roots = [p for p in dist.iterdir() if p.is_dir()]
+          assert len(roots) == 1, [p.name for p in roots]
+          src = roots[0]
+
+          # 再次确认产物干净：顶层只允许 exe + _internal/
+          top = {p.name for p in src.iterdir()}
+          assert top == {src.name + ".exe", "_internal"}, top
+
+          files = sorted(p for p in src.rglob("*") if p.is_file())
+          bad = [
+              str(p.relative_to(src))
+              for p in files
+              if p.suffix.lower() in {".log", ".tmp", ".bak"}
+              or p.name in {"config.yaml", ".selftest_write.tmp"}
+          ]
+          assert not bad, bad
+
+          release = Path("release")
+          release.mkdir(exist_ok=True)
+          out = release / os.environ["ZIP_NAME"]
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for p in files:
+                  zf.write(p, Path(src.name) / p.relative_to(src))
+
+          digest = hashlib.sha256(out.read_bytes()).hexdigest()
+          (release / (out.name + ".sha256")).write_text(f"{digest}  {out.name}\n", encoding="utf-8")
+          print(f"package: {out} ({out.stat().st_size / 1048576:.1f} MB, {len(files)} files)")
+          print(f"sha256: {digest}")
+          '@ | python -
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: baigui-tower-helper-${{ steps.meta.outputs.version }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          $sha = (Get-Content "release\$env:ZIP_NAME.sha256" -Raw -Encoding UTF8).Trim()
+          $notes = @"
+          ## 百鬼爬塔助手 $env:TAG
+
+          Windows x64 绿色版（PyInstaller --onedir），解压后双击「百鬼爬塔助手.exe」运行（会请求管理员权限）。
+
+          - 压缩包：$env:ZIP_NAME
+          - SHA-256：$sha
+
+          说明：
+          - 压缩包内只有程序本体（exe + _internal/），不含日志、截图、个人配置或游戏素材。
+          - 首次启动会在程序目录自动生成 config.yaml、profiles/、assets/、logs/、captures/。
+          - 模板素材需自行准备；仅供个人学习与自用，请遵守游戏用户协议。
+          "@
+          Set-Content -Path "release\notes.md" -Value $notes -Encoding utf8
+          gh release create $env:TAG "release\$env:ZIP_NAME" "release\$env:ZIP_NAME.sha256" `
+            --title "百鬼爬塔助手 $env:TAG" `
+            --notes-file "release\notes.md" `
+            --verify-tag
