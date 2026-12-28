@@ -1,0 +1,7 @@
+# 打包依赖清单（只有开发机需要；最终用户拿到的是 exe，不用装 Python）
+# 安装：python -m pip install -r requirements-build.txt
+#
+# PyInstaller 6.11 起才正式支持 Python 3.13，低版本会报 “Python 3.13 not supported”。
+# 钉 6.x：7.0 的参数（spec 里的 uac_admin / EXE 字段）还没验证过。
+
+pyinstaller>=6.11,<7

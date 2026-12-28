@@ -1,0 +1,139 @@
+# =============================================================
+# 百鬼爬塔助手 · 初始配置（发布用模板）
+# -------------------------------------------------------------
+# 这是安装在 exe 旁边的 config.yaml 的初始内容。
+# 改完不需要重装，直接重启程序即可生效。
+# 若不小心删掉了 config.yaml：重新启动程序会自动再生成一份（本文件为内置模板）。
+# =============================================================
+
+paths:
+  assets: "assets"              # 素材目录（相对程序目录；实际用的是 profiles/<方案>/）
+  logs: "logs"                  # 日志目录
+  keep_last_logs: 20            # 只保留最近 N 份 tower_*.log / selftest_*.log（0 = 不清理）
+
+window:
+  # 窗口标题关键字：任意命中即可（不区分大小写）
+  # 不确定时可在程序里点「检测窗口」查看真实标题。
+  title_keywords:
+    - "阴阳师"
+    - "Onmyoji"
+  # 标题含这些词的一律不候选：用于排除本程序自己的窗口。
+  exclude_keywords:
+    - "爬塔"
+    - "控制台"
+  # 进程名优先匹配（比标题可靠，标题可被游戏版本改动）。留空 = 只看标题。
+  # 游戏主进程一般就叫 onmyoji.exe；填错也不会失效，会自动退回标题匹配。
+  exe_names:
+    - "onmyoji.exe"
+  prefer_largest: true          # 多个候选窗口时取客户区最大者
+
+capture:
+  backend: "mss"                # mss（推荐） | printwindow（mss 黑屏时兜底）
+  auto_fallback: true           # mss 疑似黑屏时自动改用 printwindow
+  save_dir: "captures"          # 现场截图目录
+  keep_last: 200                # 只保留最近 N 张
+  save_on_stop: true            # 停止/暂停时保存一张现场图，便于复盘
+  unknown_save_after: 5.0       # 未知界面连续超过该秒数才存图（过场动画不刷盘）
+
+click:
+  jitter_px: 6                  # 点击坐标随机偏移半径（像素）
+  delay_range: [0.25, 0.70]     # 每次动作前的随机延迟（秒）
+  settle_ms: 400                # 点击后等待界面刷新的时间（毫秒）
+
+# ------------------------------------------------------------------
+# 模板匹配
+#   gray: true  => 灰度匹配（更快、抗色差；默认推荐）
+#   gray: false => 彩色匹配（界面里有大量同形状不同颜色的图标时才需要）
+#   threshold   相似度阈值（TM_CCOEFF_NORMED，0~1，越高越严格）
+#   optional: true  素材缺失时只告警、对应分支自动跳过，不阻塞启动
+#   enabled: false  临时关掉某个模板
+#   注意：图形界面里切换方案后，实际生效的是 profiles/<方案>/profile.yaml，
+#        这里的模板表只作为新建方案的初始值。
+# ------------------------------------------------------------------
+match:
+  gray: true
+  default_threshold: 0.82
+  templates:
+    btn_challenge:              # 准备界面的「挑战」按钮 —— 必需
+      file: "btn_challenge.png"
+      threshold: 0.85
+    in_battle:                  # 战斗中的稳定标志（自动/倍速图标） —— 必需
+      file: "in_battle.png"
+      threshold: 0.80
+    result_win:                 # 结算界面特征（胜利/达摩/结算） —— 必需
+      file: "result_win.png"
+      threshold: 0.82
+    popup_bounty_invite:        # 悬赏封印邀请弹窗 —— 可选
+      file: "popup_bounty_invite.png"
+      threshold: 0.80
+      optional: true
+    popup_ticket_empty:         # 门票不足提示 —— 可选
+      file: "popup_ticket_empty.png"
+      threshold: 0.80
+      optional: true
+    popup_stamina_empty:        # 体力不足提示 —— 可选
+      file: "popup_stamina_empty.png"
+      threshold: 0.80
+      optional: true
+    popup_buff_choice:          # Buff 三选一（活动有才需要） —— 可选
+      file: "popup_buff_choice.png"
+      threshold: 0.80
+      optional: true
+      enabled: false
+    popup_chest:                # 开箱/宝箱界面（活动有才需要） —— 可选
+      file: "popup_chest.png"
+      threshold: 0.80
+      optional: true
+      enabled: false
+
+# ------------------------------------------------------------------
+# 流程控制
+# ------------------------------------------------------------------
+flow:
+  # 达到「局数上限 / 时长上限」，或识别到门票不足提示时直接停止。
+  # （早先的“门票用尽切体力”模式已下线，旧配置里残留的 mode / on_ticket_empty /
+  #   ticket_switch_point 会被忽略，不用手动删。）
+  max_runs: 0                   # 目标局数；0 = 不限（界面里的设置会覆盖）
+  max_minutes: 0                # 时长上限（分钟）；0 = 不限
+  duration_stop_after_run: true # 到时长后：true=打完当前这局再停 / false=立即停
+
+  battle_poll: [1.0, 2.0]       # 战斗中的轮询间隔（秒）—— 低频，别频繁截屏
+  result_poll: [0.6, 1.0]       # 结算界面的轮询间隔
+  prepare_poll: [0.8, 1.4]      # 准备界面的轮询间隔
+
+  stall_timeout: 120            # 状态持续不变超过该秒数 → 暂停并告警
+  unknown_pause_after: 30       # 连续识别不到任何已知界面超过该秒数 → 判为非预期界面，暂停告警
+  unknown_log_after: 3.0        # 短暂过场（1~2 秒识别不到）保持静默；连续超过该秒数才记一条警告
+  max_dead_clicks: 6            # 连续点击但画面无变化达到该次数 → 暂停告警
+  challenge_cooldown: 3.0       # 两次点「挑战」的最小间隔（秒），防止 UI 未刷新时连点
+
+  # 悬赏封印弹窗点哪里：填客户区相对像素；留 null 则点「弹窗匹配框左侧 30% 的中心」（一般是拒绝/关闭）
+  bounty_reject_point: null
+
+  # Buff 三选一：disabled=不处理 | pick_first=点最左那个 | pick_center=点中间
+  buff_choice_action: "disabled"
+  # 宝箱/开箱：disabled=不处理 | click_center=点匹配框中心
+  chest_action: "disabled"
+
+# 结算界面在「空白安全区」内随机点，比例坐标（0~1），别把区域设在按钮/充值入口上
+safe_click_zone:
+  x: 0.32
+  y: 0.72
+  w: 0.36
+  h: 0.18
+
+notify:
+  # 提示音：正常结束 1 声、异常暂停 2 声（短促轻响）。
+  # 图形界面里的「结束后播放提示音」勾选框会覆盖这里的值。
+  bell: true
+  message_box: true             # 暂停时弹窗提醒（界面里固定关闭，避免抢焦点）
+
+# 以下由程序自动写入，记录上次的界面选择（改它没用，以界面为准）
+gui:
+  profile: 默认
+  max_runs: 0
+  max_minutes: 0
+  duration_stop_after_run: true
+  auto_shutdown: false
+  alert_sound: true
+  shutdown_countdown: 60

@@ -1,0 +1,14 @@
+# 阴阳师 PC 端自动爬塔 · 依赖清单
+# 安装：python -m pip install -r requirements.txt
+#
+# 说明：
+#   - opencv / numpy  第 2 步模板匹配要用，先一起装好
+#   - pywin32 / pydirectinput 是可选项：本项目的窗口操作与点击用 ctypes 直调 Win32 API 实现，
+#     不装也能跑（pydirectinput 仅在第 2 步部分场景做备选），opencv 与 numpy 是必需项
+
+numpy>=1.24
+mss>=9.0
+PyYAML>=6.0
+opencv-python>=4.8
+pywin32>=306 ; sys_platform == "win32"
+pydirectinput>=1.0.4 ; sys_platform == "win32"
